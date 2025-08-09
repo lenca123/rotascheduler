@@ -1,0 +1,823 @@
+import React, { useState, useEffect } from 'react';
+import { Plus, Minus, Calendar, Users, Clock, BarChart3, Settings, Save, Download, AlertCircle } from 'lucide-react';
+import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, BarChart, Bar } from 'recharts';
+
+const RotaScheduler = () => {
+  const [people, setPeople] = useState([
+    { id: 1, name: 'Person 1', minHours: 20, maxHours: 40, availability: {} },
+    { id: 2, name: 'Person 2', minHours: 20, maxHours: 40, availability: {} },
+    { id: 3, name: 'Person 3', minHours: 20, maxHours: 40, availability: {} },
+    { id: 4, name: 'Person 4', minHours: 20, maxHours: 40, availability: {} },
+    { id: 5, name: 'Person 5', minHours: 20, maxHours: 40, availability: {} },
+    { id: 6, name: 'Person 6', minHours: 20, maxHours: 40, availability: {} },
+    { id: 7, name: 'Person 7', minHours: 20, maxHours: 40, availability: {} },
+    { id: 8, name: 'Person 8', minHours: 20, maxHours: 40, availability: {} },
+    { id: 9, name: 'Person 9', minHours: 20, maxHours: 40, availability: {} },
+    { id: 10, name: 'Person 10', minHours: 20, maxHours: 40, availability: {} },
+    { id: 11, name: 'Person 11', minHours: 20, maxHours: 40, availability: {} },
+    { id: 12, name: 'Person 12', minHours: 20, maxHours: 40, availability: {} }
+  ]);
+
+  const [shifts, setShifts] = useState([
+    { id: 1, name: 'Day Shift', startTime: '08:00', endTime: '16:00', hours: 8, requiredCoverage: 3 },
+    { id: 2, name: 'Evening Shift', startTime: '16:00', endTime: '00:00', hours: 8, requiredCoverage: 2 },
+    { id: 3, name: 'Night Shift', startTime: '00:00', endTime: '08:00', hours: 8, requiredCoverage: 1 }
+  ]);
+
+  const [rules, setRules] = useState([
+    { id: 1, name: 'Night Shift Rest', condition: 'worked_night_shift', action: 'off_next_days', value: 2, active: true, appliesTo: 'all' },
+    { id: 2, name: 'Max Consecutive Days', condition: 'consecutive_days', action: 'max_limit', value: 5, active: true, appliesTo: 'all' }
+  ]);
+
+  const [currentMonth, setCurrentMonth] = useState(new Date().getMonth());
+  const [currentYear, setCurrentYear] = useState(new Date().getFullYear());
+  const [schedule, setSchedule] = useState({});
+  const [activeTab, setActiveTab] = useState('schedule');
+  const [conflicts, setConflicts] = useState([]);
+  const [editingCell, setEditingCell] = useState(null);
+
+  const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
+  const monthNames = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+
+  const addPerson = () => {
+    const newId = Math.max(...people.map(p => p.id)) + 1;
+    setPeople([...people, { 
+      id: newId, 
+      name: `Person ${newId}`, 
+      minHours: 20, 
+      maxHours: 40, 
+      availability: {} 
+    }]);
+  };
+
+  const removePerson = (id) => {
+    setPeople(people.filter(p => p.id !== id));
+  };
+
+  const updatePerson = (id, field, value) => {
+    setPeople(people.map(p => p.id === id ? { ...p, [field]: value } : p));
+  };
+
+  const addShift = () => {
+    const newId = Math.max(...shifts.map(s => s.id)) + 1;
+    setShifts([...shifts, { 
+      id: newId, 
+      name: `New Shift ${newId}`, 
+      startTime: '09:00', 
+      endTime: '17:00', 
+      hours: 8, 
+      requiredCoverage: 1 
+    }]);
+  };
+
+  const updateShift = (id, field, value) => {
+    setShifts(shifts.map(s => s.id === id ? { ...s, [field]: value } : s));
+  };
+
+  const addRule = () => {
+    const newId = Math.max(...rules.map(r => r.id)) + 1;
+    setRules([...rules, { 
+      id: newId, 
+      name: 'New Rule', 
+      condition: 'worked_shift', 
+      action: 'off_next_days', 
+      value: 1, 
+      active: true,
+      appliesTo: 'all'
+    }]);
+  };
+
+  const updateRule = (id, field, value) => {
+    setRules(rules.map(r => r.id === id ? { ...r, [field]: value } : r));
+  };
+
+  const generateSchedule = () => {
+    const newSchedule = {};
+    const personHours = {};
+    const newConflicts = [];
+
+    // Initialize
+    people.forEach(person => {
+      personHours[person.id] = 0;
+    });
+
+    // Generate schedule for each day
+    for (let day = 1; day <= daysInMonth; day++) {
+      const dayKey = `${currentYear}-${currentMonth + 1}-${day}`;
+      newSchedule[dayKey] = {};
+
+      shifts.forEach(shift => {
+        newSchedule[dayKey][shift.id] = [];
+        
+        // Simple allocation - try to assign people fairly
+        const availablePeople = people.filter(person => {
+          // Check if person violates any rules
+          return !violatesRules(person.id, day, shift, newSchedule);
+        }).sort((a, b) => personHours[a.id] - personHours[b.id]);
+
+        // Assign required coverage
+        for (let i = 0; i < Math.min(shift.requiredCoverage, availablePeople.length); i++) {
+          const person = availablePeople[i];
+          if (personHours[person.id] + shift.hours <= person.maxHours) {
+            newSchedule[dayKey][shift.id].push(person.id);
+            personHours[person.id] += shift.hours;
+          }
+        }
+
+        // Check coverage
+        if (newSchedule[dayKey][shift.id].length < shift.requiredCoverage) {
+          newConflicts.push({
+            type: 'coverage',
+            message: `Day ${day}, ${shift.name}: Only ${newSchedule[dayKey][shift.id].length} of ${shift.requiredCoverage} required coverage`
+          });
+        }
+      });
+    }
+
+    // Check min hours
+    people.forEach(person => {
+      if (personHours[person.id] < person.minHours) {
+        newConflicts.push({
+          type: 'min_hours',
+          message: `${person.name}: Only ${personHours[person.id]} hours (min: ${person.minHours})`
+        });
+      }
+    });
+
+    setSchedule(newSchedule);
+    setConflicts(newConflicts);
+  };
+
+  const violatesRules = (personId, day, shift, currentSchedule) => {
+    for (const rule of rules.filter(r => r.active)) {
+      // Check if rule applies to this person
+      if (rule.appliesTo !== 'all' && !rule.appliesTo.includes(personId)) {
+        continue;
+      }
+
+      if (rule.condition === 'worked_night_shift' && shift.name.toLowerCase().includes('night')) {
+        // Check if person worked night shift recently
+        for (let i = 1; i <= rule.value; i++) {
+          const checkDay = day - i;
+          if (checkDay > 0) {
+            const checkDayKey = `${currentYear}-${currentMonth + 1}-${checkDay}`;
+            const nightShift = shifts.find(s => s.name.toLowerCase().includes('night'));
+            if (currentSchedule[checkDayKey] && nightShift && 
+                currentSchedule[checkDayKey][nightShift.id] && 
+                currentSchedule[checkDayKey][nightShift.id].includes(personId)) {
+              return true;
+            }
+          }
+        }
+      }
+    }
+    return false;
+  };
+
+  const getPersonHours = (personId) => {
+    let totalHours = 0;
+    Object.values(schedule).forEach(day => {
+      Object.keys(day).forEach(shiftId => {
+        if (day[shiftId].includes(personId)) {
+          const shift = shifts.find(s => s.id === parseInt(shiftId));
+          totalHours += shift ? shift.hours : 0;
+        }
+      });
+    });
+    return totalHours;
+  };
+
+  const togglePersonInShift = (day, shiftId, personId) => {
+    const dayKey = `${currentYear}-${currentMonth + 1}-${day}`;
+    const newSchedule = { ...schedule };
+    
+    if (!newSchedule[dayKey]) {
+      newSchedule[dayKey] = {};
+    }
+    if (!newSchedule[dayKey][shiftId]) {
+      newSchedule[dayKey][shiftId] = [];
+    }
+
+    const personIndex = newSchedule[dayKey][shiftId].indexOf(personId);
+    if (personIndex > -1) {
+      // Remove person
+      newSchedule[dayKey][shiftId].splice(personIndex, 1);
+    } else {
+      // Add person
+      newSchedule[dayKey][shiftId].push(personId);
+    }
+
+    setSchedule(newSchedule);
+  };
+
+  const clearSchedule = () => {
+    setSchedule({});
+    setConflicts([]);
+  };
+
+  const getCoverageData = () => {
+    const data = [];
+    for (let day = 1; day <= daysInMonth; day++) {
+      const dayKey = `${currentYear}-${currentMonth + 1}-${day}`;
+      const dayData = { day };
+      
+      shifts.forEach(shift => {
+        const assigned = schedule[dayKey] ? (schedule[dayKey][shift.id] || []).length : 0;
+        dayData[shift.name] = assigned;
+      });
+      
+      data.push(dayData);
+    }
+    return data;
+  };
+
+  const getHoursDistribution = () => {
+    return people.map(person => ({
+      name: person.name,
+      assigned: getPersonHours(person.id),
+      min: person.minHours,
+      max: person.maxHours
+    }));
+  };
+
+  return (
+    <div className="min-h-screen bg-gray-50 p-6">
+      <div className="max-w-7xl mx-auto">
+        <div className="bg-white rounded-lg shadow-lg">
+          {/* Header */}
+          <div className="border-b border-gray-200 p-6">
+            <div className="flex items-center justify-between">
+              <h1 className="text-3xl font-bold text-gray-900 flex items-center gap-2">
+                <Calendar className="w-8 h-8" />
+                Rota Scheduler
+              </h1>
+              <div className="flex items-center gap-4">
+                <select 
+                  value={currentMonth} 
+                  onChange={(e) => setCurrentMonth(parseInt(e.target.value))}
+                  className="border rounded-lg px-3 py-2"
+                >
+                  {monthNames.map((month, index) => (
+                    <option key={index} value={index}>{month}</option>
+                  ))}
+                </select>
+                <select 
+                  value={currentYear} 
+                  onChange={(e) => setCurrentYear(parseInt(e.target.value))}
+                  className="border rounded-lg px-3 py-2"
+                >
+                  {[2024, 2025, 2026].map(year => (
+                    <option key={year} value={year}>{year}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+
+          {/* Navigation */}
+          <div className="border-b border-gray-200">
+            <nav className="flex space-x-8 px-6">
+              {[
+                { id: 'schedule', name: 'Schedule', icon: Calendar },
+                { id: 'people', name: 'People', icon: Users },
+                { id: 'shifts', name: 'Shifts', icon: Clock },
+                { id: 'rules', name: 'Rules', icon: Settings },
+                { id: 'analytics', name: 'Analytics', icon: BarChart3 }
+              ].map(tab => (
+                <button
+                  key={tab.id}
+                  onClick={() => setActiveTab(tab.id)}
+                  className={`flex items-center gap-2 py-4 px-1 border-b-2 font-medium text-sm ${
+                    activeTab === tab.id
+                      ? 'border-blue-500 text-blue-600'
+                      : 'border-transparent text-gray-500 hover:text-gray-700 hover:border-gray-300'
+                  }`}
+                >
+                  <tab.icon className="w-4 h-4" />
+                  {tab.name}
+                </button>
+              ))}
+            </nav>
+          </div>
+
+          <div className="p-6">
+            {activeTab === 'people' && (
+              <div>
+                <div className="flex justify-between items-center mb-6">
+                  <h2 className="text-2xl font-semibold">Manage People</h2>
+                  <button
+                    onClick={addPerson}
+                    className="bg-blue-500 text-white px-4 py-2 rounded-lg hover:bg-blue-600 flex items-center gap-2"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Add Person
+                  </button>
+                </div>
+                <div className="grid gap-4">
+                  {people.map(person => (
+                    <div key={person.id} className="border rounded-lg p-4 flex items-center gap-4">
+                      <input
+                        type="text"
+                        value={person.name}
+                        onChange={(e) => updatePerson(person.id, 'name', e.target.value)}
+                        className="flex-1 border rounded px-3 py-2"
+                      />
+                      <div className="flex items-center gap-2">
+                        <label className="text-sm">Min:</label>
+                        <input
+                          type="number"
+                          value={person.minHours}
+                          onChange={(e) => updatePerson(person.id, 'minHours', parseInt(e.target.value))}
+                          className="w-20 border rounded px-2 py-1"
+                        />
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <label className="text-sm">Max:</label>
+                        <input
+                          type="number"
+                          value={person.maxHours}
+                          onChange={(e) => updatePerson(person.id, 'maxHours', parseInt(e.target.value))}
+                          className="w-20 border rounded px-2 py-1"
+                        />
+                      </div>
+                      <button
+                        onClick={() => removePerson(person.id)}
+                        className="text-red-500 hover:text-red-700"
+                      >
+                        <Minus className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'shifts' && (
+              <div>
+                <div className="flex justify-between items-center mb-6">
+                  <h2 className="text-2xl font-semibold">Manage Shifts</h2>
+                  <button
+                    onClick={addShift}
+                    className="bg-blue-500 text-white px-4 py-2 rounded-lg hover:bg-blue-600 flex items-center gap-2"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Add Shift
+                  </button>
+                </div>
+
+                {/* Explanation Card */}
+                <div className="mb-6 bg-blue-50 border border-blue-200 rounded-lg p-4">
+                  <h3 className="font-semibold text-blue-800 mb-3">Shift Configuration Guide:</h3>
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 text-sm text-blue-700">
+                    <div>
+                      <strong>Shift Name:</strong> The display name for this shift (e.g., "Day Shift", "Night Shift")
+                    </div>
+                    <div>
+                      <strong>Start Time:</strong> When this shift begins (24-hour format)
+                    </div>
+                    <div>
+                      <strong>End Time:</strong> When this shift ends (24-hour format)
+                    </div>
+                    <div>
+                      <strong>Duration (Hours):</strong> Total hours worked in this shift (used for calculating personnel hours)
+                    </div>
+                    <div>
+                      <strong>Required Coverage:</strong> Minimum number of people needed to work this shift each day
+                    </div>
+                    <div>
+                      <strong>Delete:</strong> Remove this shift type entirely
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid gap-6">
+                  {shifts.map(shift => (
+                    <div key={shift.id} className="border rounded-lg p-6 bg-white shadow-sm">
+                      <div className="grid grid-cols-1 lg:grid-cols-6 gap-4">
+                        
+                        {/* Shift Name */}
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-1">
+                            Shift Name
+                          </label>
+                          <input
+                            type="text"
+                            value={shift.name}
+                            onChange={(e) => updateShift(shift.id, 'name', e.target.value)}
+                            className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            placeholder="e.g., Day Shift"
+                          />
+                        </div>
+
+                        {/* Start Time */}
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-1">
+                            Start Time
+                          </label>
+                          <input
+                            type="time"
+                            value={shift.startTime}
+                            onChange={(e) => updateShift(shift.id, 'startTime', e.target.value)}
+                            className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          />
+                          <div className="text-xs text-gray-500 mt-1">
+                            When shift starts
+                          </div>
+                        </div>
+
+                        {/* End Time */}
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-1">
+                            End Time
+                          </label>
+                          <input
+                            type="time"
+                            value={shift.endTime}
+                            onChange={(e) => updateShift(shift.id, 'endTime', e.target.value)}
+                            className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                          />
+                          <div className="text-xs text-gray-500 mt-1">
+                            When shift ends
+                          </div>
+                        </div>
+
+                        {/* Duration */}
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-1">
+                            Duration (Hours)
+                          </label>
+                          <input
+                            type="number"
+                            value={shift.hours}
+                            onChange={(e) => updateShift(shift.id, 'hours', parseInt(e.target.value) || 0)}
+                            className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            min="1"
+                            max="24"
+                          />
+                          <div className="text-xs text-gray-500 mt-1">
+                            Total working hours
+                          </div>
+                        </div>
+
+                        {/* Required Coverage */}
+                        <div>
+                          <label className="block text-sm font-medium text-gray-700 mb-1">
+                            Required Coverage
+                          </label>
+                          <input
+                            type="number"
+                            value={shift.requiredCoverage}
+                            onChange={(e) => updateShift(shift.id, 'requiredCoverage', parseInt(e.target.value) || 1)}
+                            className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
+                            min="1"
+                          />
+                          <div className="text-xs text-gray-500 mt-1">
+                            People needed per day
+                          </div>
+                        </div>
+
+                        {/* Delete Button */}
+                        <div className="flex items-end">
+                          <button
+                            onClick={() => setShifts(shifts.filter(s => s.id !== shift.id))}
+                            className="w-full bg-red-500 text-white px-3 py-2 rounded-md hover:bg-red-600 transition-colors"
+                          >
+                            Delete Shift
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Shift Summary */}
+                      <div className="mt-4 p-3 bg-gray-50 rounded-md">
+                        <div className="text-sm text-gray-700">
+                          <strong>Summary:</strong> {shift.name} runs from {shift.startTime} to {shift.endTime} 
+                          ({shift.hours} hours) and requires {shift.requiredCoverage} 
+                          {shift.requiredCoverage === 1 ? ' person' : ' people'} each day.
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Example Section */}
+                <div className="mt-8 bg-green-50 border border-green-200 rounded-lg p-4">
+                  <h3 className="font-semibold text-green-800 mb-2">💡 Examples:</h3>
+                  <div className="text-sm text-green-700 space-y-1">
+                    <div><strong>Day Shift:</strong> 08:00 to 16:00, 8 hours, 3 people needed</div>
+                    <div><strong>Evening Shift:</strong> 16:00 to 00:00, 8 hours, 2 people needed</div>
+                    <div><strong>Night Shift:</strong> 00:00 to 08:00, 8 hours, 1 person needed</div>
+                    <div><strong>Weekend Coverage:</strong> 09:00 to 17:00, 8 hours, 1 person needed</div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'rules' && (
+              <div>
+                <div className="flex justify-between items-center mb-6">
+                  <h2 className="text-2xl font-semibold">Scheduling Rules</h2>
+                  <button
+                    onClick={addRule}
+                    className="bg-blue-500 text-white px-4 py-2 rounded-lg hover:bg-blue-600 flex items-center gap-2"
+                  >
+                    <Plus className="w-4 h-4" />
+                    Add Rule
+                  </button>
+                </div>
+                <div className="grid gap-4">
+                  {rules.map(rule => (
+                    <div key={rule.id} className="border rounded-lg p-4">
+                      <div className="grid grid-cols-1 md:grid-cols-6 gap-4 items-center">
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="checkbox"
+                            checked={rule.active}
+                            onChange={(e) => updateRule(rule.id, 'active', e.target.checked)}
+                            className="w-4 h-4"
+                          />
+                          <label className="text-sm font-medium">Active</label>
+                        </div>
+                        
+                        <input
+                          type="text"
+                          value={rule.name}
+                          onChange={(e) => updateRule(rule.id, 'name', e.target.value)}
+                          className="border rounded px-3 py-2"
+                          placeholder="Rule Name"
+                        />
+                        
+                        <select
+                          value={rule.condition}
+                          onChange={(e) => updateRule(rule.id, 'condition', e.target.value)}
+                          className="border rounded px-3 py-2"
+                        >
+                          <option value="worked_night_shift">Worked Night Shift</option>
+                          <option value="consecutive_days">Consecutive Days</option>
+                          <option value="worked_shift">Worked Any Shift</option>
+                        </select>
+                        
+                        <div className="flex items-center gap-2">
+                          <label className="text-sm">Value:</label>
+                          <input
+                            type="number"
+                            value={rule.value}
+                            onChange={(e) => updateRule(rule.id, 'value', parseInt(e.target.value))}
+                            className="w-16 border rounded px-2 py-1"
+                          />
+                        </div>
+
+                        <div className="col-span-2">
+                          <label className="block text-sm font-medium mb-2">Applies to:</label>
+                          <select
+                            value={rule.appliesTo === 'all' ? 'all' : 'specific'}
+                            onChange={(e) => {
+                              if (e.target.value === 'all') {
+                                updateRule(rule.id, 'appliesTo', 'all');
+                              } else {
+                                updateRule(rule.id, 'appliesTo', []);
+                              }
+                            }}
+                            className="border rounded px-3 py-2 mb-2 w-full"
+                          >
+                            <option value="all">All Personnel</option>
+                            <option value="specific">Specific Personnel</option>
+                          </select>
+                          
+                          {rule.appliesTo !== 'all' && (
+                            <div className="max-h-32 overflow-y-auto border rounded p-2 bg-gray-50">
+                              {people.map(person => (
+                                <label key={person.id} className="flex items-center gap-2 text-sm">
+                                  <input
+                                    type="checkbox"
+                                    checked={Array.isArray(rule.appliesTo) && rule.appliesTo.includes(person.id)}
+                                    onChange={(e) => {
+                                      const currentAppliesTo = Array.isArray(rule.appliesTo) ? rule.appliesTo : [];
+                                      if (e.target.checked) {
+                                        updateRule(rule.id, 'appliesTo', [...currentAppliesTo, person.id]);
+                                      } else {
+                                        updateRule(rule.id, 'appliesTo', currentAppliesTo.filter(id => id !== person.id));
+                                      }
+                                    }}
+                                    className="w-3 h-3"
+                                  />
+                                  {person.name}
+                                </label>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'schedule' && (
+              <div>
+                <div className="flex justify-between items-center mb-6">
+                  <h2 className="text-2xl font-semibold">{monthNames[currentMonth]} {currentYear} Schedule</h2>
+                  <div className="flex gap-2">
+                    <button
+                      onClick={clearSchedule}
+                      className="bg-gray-500 text-white px-4 py-2 rounded-lg hover:bg-gray-600 flex items-center gap-2"
+                    >
+                      Clear All
+                    </button>
+                    <button
+                      onClick={generateSchedule}
+                      className="bg-green-500 text-white px-6 py-2 rounded-lg hover:bg-green-600 flex items-center gap-2"
+                    >
+                      <Save className="w-4 h-4" />
+                      Auto Generate
+                    </button>
+                  </div>
+                </div>
+
+                <div className="mb-4 p-4 bg-blue-50 border border-blue-200 rounded-lg">
+                  <h4 className="font-medium text-blue-800 mb-2">Manual Editing Instructions:</h4>
+                  <p className="text-blue-700 text-sm">Click on any cell in the schedule below to manually add or remove personnel from shifts. You can combine manual editing with auto-generation.</p>
+                </div>
+
+                {conflicts.length > 0 && (
+                  <div className="mb-6 bg-red-50 border border-red-200 rounded-lg p-4">
+                    <div className="flex items-center gap-2 text-red-800 font-medium mb-2">
+                      <AlertCircle className="w-4 h-4" />
+                      Scheduling Conflicts
+                    </div>
+                    {conflicts.map((conflict, index) => (
+                      <div key={index} className="text-red-700 text-sm">
+                        {conflict.message}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                <div className="overflow-x-auto">
+                  <table className="w-full border-collapse border border-gray-300">
+                    <thead>
+                      <tr className="bg-gray-100">
+                        <th className="border border-gray-300 p-2">Day</th>
+                        {shifts.map(shift => (
+                          <th key={shift.id} className="border border-gray-300 p-2 min-w-48">
+                            <div>{shift.name}</div>
+                            <div className="text-xs text-gray-600">({shift.startTime} - {shift.endTime})</div>
+                            <div className="text-xs text-gray-600">Need: {shift.requiredCoverage}</div>
+                          </th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {Array.from({ length: daysInMonth }, (_, i) => {
+                        const day = i + 1;
+                        const dayKey = `${currentYear}-${currentMonth + 1}-${day}`;
+                        return (
+                          <tr key={day}>
+                            <td className="border border-gray-300 p-2 font-medium">{day}</td>
+                            {shifts.map(shift => (
+                              <td key={shift.id} className="border border-gray-300 p-2 relative">
+                                <div className="min-h-16">
+                                  {schedule[dayKey] && schedule[dayKey][shift.id] ? 
+                                    schedule[dayKey][shift.id].map(personId => {
+                                      const person = people.find(p => p.id === personId);
+                                      return person ? (
+                                        <div 
+                                          key={personId} 
+                                          className="bg-blue-100 text-blue-800 px-2 py-1 rounded text-xs mb-1 cursor-pointer hover:bg-blue-200 flex items-center justify-between"
+                                          onClick={() => togglePersonInShift(day, shift.id, personId)}
+                                        >
+                                          <span>{person.name}</span>
+                                          <span className="text-red-500 hover:text-red-700 ml-2">×</span>
+                                        </div>
+                                      ) : null;
+                                    }) : null
+                                  }
+                                  
+                                  {editingCell === `${day}-${shift.id}` ? (
+                                    <div className="absolute top-0 left-0 right-0 bg-white border-2 border-blue-300 p-2 z-10 max-h-48 overflow-y-auto">
+                                      <div className="text-xs font-medium mb-2">Add Personnel:</div>
+                                      {people.map(person => {
+                                        const isAssigned = schedule[dayKey] && schedule[dayKey][shift.id] && 
+                                                          schedule[dayKey][shift.id].includes(person.id);
+                                        return (
+                                          <label 
+                                            key={person.id} 
+                                            className={`block text-xs p-1 hover:bg-gray-100 cursor-pointer ${isAssigned ? 'bg-blue-50' : ''}`}
+                                          >
+                                            <input
+                                              type="checkbox"
+                                              checked={isAssigned}
+                                              onChange={() => togglePersonInShift(day, shift.id, person.id)}
+                                              className="mr-2"
+                                            />
+                                            {person.name}
+                                          </label>
+                                        );
+                                      })}
+                                      <button
+                                        onClick={() => setEditingCell(null)}
+                                        className="mt-2 text-xs bg-gray-200 px-2 py-1 rounded hover:bg-gray-300"
+                                      >
+                                        Close
+                                      </button>
+                                    </div>
+                                  ) : (
+                                    <button
+                                      onClick={() => setEditingCell(`${day}-${shift.id}`)}
+                                      className="w-full h-4 text-xs text-gray-400 hover:text-gray-600 hover:bg-gray-50 rounded"
+                                    >
+                                      + Add
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            ))}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Personnel Hours Summary */}
+                <div className="mt-6">
+                  <h3 className="text-lg font-medium mb-4">Personnel Hours Summary</h3>
+                  <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-4">
+                    {people.map(person => {
+                      const assignedHours = getPersonHours(person.id);
+                      const isUnder = assignedHours < person.minHours;
+                      const isOver = assignedHours > person.maxHours;
+                      return (
+                        <div 
+                          key={person.id} 
+                          className={`border rounded-lg p-3 ${
+                            isOver ? 'bg-red-50 border-red-200' : 
+                            isUnder ? 'bg-yellow-50 border-yellow-200' : 
+                            'bg-green-50 border-green-200'
+                          }`}
+                        >
+                          <div className="font-medium text-sm">{person.name}</div>
+                          <div className="text-xs text-gray-600">
+                            {assignedHours}h / {person.minHours}-{person.maxHours}h
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {activeTab === 'analytics' && (
+              <div>
+                <h2 className="text-2xl font-semibold mb-6">Analytics</h2>
+                
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-8">
+                  <div className="bg-white border rounded-lg p-4">
+                    <h3 className="text-lg font-medium mb-4">Daily Coverage</h3>
+                    <ResponsiveContainer width="100%" height={300}>
+                      <LineChart data={getCoverageData()}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="day" />
+                        <YAxis />
+                        <Tooltip />
+                        <Legend />
+                        {shifts.map(shift => (
+                          <Line
+                            key={shift.id}
+                            type="monotone"
+                            dataKey={shift.name}
+                            stroke={`hsl(${shift.id * 60}, 70%, 50%)`}
+                            strokeWidth={2}
+                          />
+                        ))}
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+
+                  <div className="bg-white border rounded-lg p-4">
+                    <h3 className="text-lg font-medium mb-4">Hours Distribution</h3>
+                    <ResponsiveContainer width="100%" height={300}>
+                      <BarChart data={getHoursDistribution()}>
+                        <CartesianGrid strokeDasharray="3 3" />
+                        <XAxis dataKey="name" angle={-45} textAnchor="end" height={80} />
+                        <YAxis />
+                        <Tooltip />
+                        <Legend />
+                        <Bar dataKey="assigned" fill="#8884d8" name="Assigned Hours" />
+                        <Bar dataKey="min" fill="#82ca9d" name="Min Hours" />
+                        <Bar dataKey="max" fill="#ffc658" name="Max Hours" />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export default RotaScheduler;
